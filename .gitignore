@@ -221,3 +221,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Dataset
+data/raw/*
+data/processed/*
+data/features/*
+data/splits/*
+data/metadata/manifest.csv
+
+# Preserve documentation
+!data/README.md

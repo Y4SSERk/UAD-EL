@@ -1,17 +1,27 @@
 [project]
 name = "uad-el"
 version = "0.1.0"
-description = "Add your description here"
+description = "Unsupervised anomaly detection for photovoltaic electroluminescence (EL) cell images with classical computer vision"
 readme = "README.md"
 authors = [
     { name = "Y4SSERk", email = "yasser.khattach@gmail.com" }
 ]
 requires-python = ">=3.12"
-dependencies = []
-
-[project.scripts]
-uad-el = "uad_el:main"
+dependencies = [
+    "ipykernel>=7.4.0",
+    "joblib>=1.6.0",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "opencv-python>=5.1.0.95",
+    "pandas>=3.1.2",
+    "scikit-learn>=1.9.1",
+]
 
 [build-system]
 requires = ["uv_build>=0.12.24,<0.13.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "nbconvert>=7.17.2",
+]

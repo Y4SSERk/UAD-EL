@@ -1,56 +1,157 @@
 # UAD-EL
 ### Unsupervised Anomaly Detection in Photovoltaic Electroluminescence Images
 
-UAD-EL is a classical computer vision and machine learning project focused on detecting visual anomalies in photovoltaic (PV) solar cells using electroluminescence (EL) imaging.
+UAD-EL is a lightweight, CPU-only pipeline that learns what healthy photovoltaic (PV) cells look like in electroluminescence (EL) images and flags cells that deviate from it. It uses classical computer vision (OpenCV, NumPy) and unsupervised models from scikit-learn. No deep learning and no GPU are involved.
 
-The project explores an unsupervised anomaly detection approach in which machine learning models learn the visual characteristics of healthy solar cells and identify potentially defective cells based on deviations from learned normal patterns.
+## Problem statement
 
-Rather than relying on deep learning architectures, UAD-EL investigates traditional computer vision techniques and machine learning algorithms to build a lightweight, interpretable, and computationally efficient detection pipeline.
+EL imaging shows defects in solar cells (cracks, interrupted fingers, inactive regions) as dark structures. Labelled defect data is expensive to collect, while healthy cells are plentiful. The goal is therefore **image-level unsupervised anomaly detection**:
 
-## Objectives
+* train only on healthy cells,
+* give every image an anomaly score,
+* classify it as *Normal* or *Anomalous* with a threshold calibrated on a validation set,
+* measure performance on a separate labelled test set.
 
-- Analyze electroluminescence images of photovoltaic cells.
-- Apply image preprocessing techniques to improve visual consistency.
-- Extract meaningful visual representations using local image descriptors and intensity histograms.
-- Learn normal image patterns using healthy samples only.
-- Detect anomalous images using One-Class SVM and Isolation Forest.
-- Compare feature representations and anomaly detection models through quantitative evaluation.
-
-## Methodology
-
-The project follows four main stages:
-
-1. **Image Preprocessing:** Image inspection, grayscale conversion, and selective enhancement when justified.
-2. **Feature Extraction:** SIFT-based Bag of Visual Words and zonal grayscale intensity histograms.
-3. **Unsupervised Learning:** Training One-Class SVM and Isolation Forest models using healthy images.
-4. **Anomaly Recognition and Evaluation:** Predicting anomalous images, selecting thresholds using validation data, and evaluating performance on an independent test set.
-
-## Technology Stack
-
-- **Language:** Python
-- **Computer Vision:** OpenCV
-- **Machine Learning:** Scikit-learn
-- **Data Processing:** NumPy, Pandas
-- **Visualization:** Matplotlib
-- **Development Environment:** Google Colab
-- **Version Control:** Git and GitHub
+The project does **not** localise defects, segment them or classify defect types.
 
 ## Dataset
 
-The primary dataset is PVEL-AD, a photovoltaic electroluminescence image dataset containing healthy and defective solar cell samples.
+[PVEL-AD](https://github.com/binyisu/PVEL-AD) (EL2021), stored locally under `data/raw/` (not versioned):
 
-Dataset source: [PVEL-AD](https://github.com/binyisu/PVEL-AD)
+```text
+data/raw/
+├── solar_cell_EL_image/PVELAD/EL2021/
+│   ├── othertypes/good/          11,353 images, no annotation   -> healthy
+│   ├── othertypes/meterial/       1,540 images, no annotation   -> unlabelled, excluded
+│   ├── trainval/JPEGImages/       4,500 images  ┐ every image has >= 1
+│   ├── trainval/Annotations/      VOC XML       │ defect box -> defective
+│   └── test/JPEGImages/          19,150 images  ┘
+└── test_annotation/test_annotation/test/   VOC XML for test/JPEGImages
+```
 
-The dataset is maintained separately from this repository due to its size and access conditions.
+* Square 8-bit JPEGs at 1024 × 1024 or 512 × 512 px, stored with three identical channels (grayscale).
+* 12 annotated defect classes, very imbalanced: finger interruption (in 57% of defective images), black core, crack, thick line, short circuit, dislocations, and rare classes (< 20 images each).
+* The official `trainval`/`test` split has no healthy images, so a new split is used:
 
-## Project Scope
+| Split | Healthy | Defective | Used for |
+|---|---:|---:|---|
+| train | 6,812 | 0 | fitting the detector |
+| val | 2,271 | 2,000 | representation, hyperparameters, threshold |
+| test | 2,270 | 2,000 | final evaluation only |
 
-UAD-EL focuses on image-level anomaly detection using classical computer vision and unsupervised machine learning.
+Healthy images are split 60/20/20 with a fixed seed; validation and test receive two disjoint random samples of 2,000 defective images. The split is stored in `data/metadata/splits.csv`.
 
-It does not aim to perform pixel-level defect segmentation, real-time inspection, or autonomous solar farm monitoring.
+## Methodology
 
-## Expected Outcome
+```text
+JPEG ──> grayscale 256×256 ──> 7 global intensity stats (raw image)          ┐
+         (reduced JPEG decode)  10 stats × 8×8 zones (normalised image)      ┘ 647 features (cached)
+                                        │
+             fitted on healthy training images only
+                                        ▼
+        ZoneDeviation: |z-score| of each zone vs healthy zones at the same position,
+        keep max and top-3 mean per statistic  ──> 27 features
+                                        ▼
+        StandardScaler ──> One-Class SVM (RBF) ──> anomaly score ──> threshold ──> Normal / Anomalous
+```
 
-A reproducible experimental pipeline capable of learning healthy photovoltaic cell patterns, assigning anomaly scores to unseen electroluminescence images, and comparing the effectiveness of different classical feature extraction and anomaly detection approaches.
+1. **Preprocessing.** Decode as grayscale at 256 px (JPEG DCT scaling plus area resize). Normalise each image by its 90th-percentile intensity for the zone features, because healthy cell brightness varies with acquisition. No blurring, equalisation or cropping: they would hide thin defects or are unnecessary for these pre-cropped cells.
+2. **Features.** *Global:* mean, std and percentiles of raw intensity, which catch globally dark cells. *Zonal:* per 32 × 32 px zone, the mean, std and median brightness, dark-pixel fraction, morphological black-hat (thin dark structures), darkest-column and darkest-row dips, and gradients.
+3. **Zone deviation.** Each zone is compared with healthy zones at the same position, and only the largest deviations are kept. A single defective zone then dominates the descriptor instead of being averaged out.
+4. **Detection.** Isolation Forest and One-Class SVM are trained on healthy images only. Scores follow one convention everywhere: higher means more anomalous.
+5. **Threshold.** Maximise Youden's J (TPR − FPR) on the validation set. F1-optimal and label-free (95th percentile of healthy scores) thresholds are reported for comparison.
 
-This project serves as the classical computer vision foundation for potential future extensions involving deep learning and broader solar energy intelligence applications.
+## Algorithms evaluated (validation set)
+
+| Representation | Isolation Forest ROC-AUC / PR-AUC | One-Class SVM ROC-AUC / PR-AUC |
+|---|---|---|
+| 7 global statistics | 0.678 / 0.721 | 0.689 / 0.738 |
+| global + 640 zone stats, PCA 95% | 0.683 / 0.733 | 0.683 / 0.735 |
+| **global + zone deviation (27)** | 0.688 / 0.732 | **0.702 / 0.747** |
+| dense SIFT Bag of Visual Words* | 0.650 / 0.668 | 0.649 / 0.663 |
+
+\*SIFT-BoVW was evaluated on a 2,000-train / 1,000-validation subset, where zone deviation scored 0.673 (IF) / 0.678 (OCSVM). SIFT is also ~8× slower. LBP texture and whole-image black-hat features were tried during development and did not improve results.
+
+After a small hyperparameter search, the **One-Class SVM (`nu = 0.01`, `gamma = 0.3`)** was selected, with validation ROC-AUC 0.706 vs 0.692 for the best Isolation Forest. Larger `gamma` values scored up to 0.717 but turned 82–100% of training images into support vectors, which means the model memorises the training set. Configurations with more than 50% support vectors were therefore excluded.
+
+## Results (test set, never used before notebook 04)
+
+| ROC-AUC | PR-AUC | Precision | Recall | F1 | False positive rate |
+|---:|---:|---:|---:|---:|---:|
+| 0.701 | 0.754 | 0.884 | 0.410 | 0.560 | 0.048 |
+
+Confusion matrix: TP 820, FP 108, FN 1,180, TN 2,162 (threshold 0.054). A random scorer would reach ROC-AUC 0.50 and PR-AUC ≈ 0.47.
+
+| Defect class (test) | Images | ROC-AUC vs healthy | Recall |
+|---|---:|---:|---:|
+| finger | 1,118 | 0.557 | 0.115 |
+| black_core | 420 | 1.000 | 1.000 |
+| crack | 261 | 0.665 | 0.322 |
+| thick_line | 177 | 0.535 | 0.119 |
+| short_circuit | 131 | 1.000 | 1.000 |
+| horizontal_dislocation | 77 | 1.000 | 1.000 |
+
+**Reading the results.** Large or global defects (black core, short circuit, dislocations) are detected essentially perfectly at a 5% false alarm rate. Finger interruptions and thick lines are thin, low-contrast bars that resemble the normal texture of multicrystalline cells. They are barely separated from healthy cells, and because they make up most of the defective images, they cap the overall score.
+
+Metrics and figures are written to `results/metrics/` and `results/figures/` when notebooks 03 and 04 run.
+
+## Installation
+
+Python 3.12. With [uv](https://docs.astral.sh/uv/) (recommended, uses `uv.lock`):
+
+```bash
+uv sync
+```
+
+or with pip:
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate        # Windows; use `source .venv/bin/activate` on Linux/macOS
+pip install -r requirements.txt
+pip install -e .
+```
+
+Then place the extracted PVEL-AD folders under `data/raw/` as shown above.
+
+## Running the notebooks
+
+Run in order from the `notebooks/` folder (the `uad_el` package in `src/` must be installed, which `uv sync` or `pip install -e .` does):
+
+| Notebook | Content | Run time* |
+|---|---|---|
+| `01_dataset_exploration.ipynb` | structure, labels, statistics, split, image cache | ~10 min first run, 1 min after |
+| `02_preprocessing_and_features.ipynb` | preprocessing, feature design, feature cache | ~3 min first run |
+| `03_anomaly_detection.ipynb` | representation and model comparison, tuning, threshold, model saving | ~7 min |
+| `04_evaluation_and_results.ipynb` | test metrics, curves, per-class results, error examples | ~1 min |
+
+\*Measured on a 4-core laptop CPU (i5-8365U, 16 GB RAM). The first run is dominated by reading ~24k XML files and ~15k JPEGs from disk. Results are cached in `data/metadata/`, `data/processed/` (~1 GB) and `data/features/`.
+
+Saved artifacts: `models/final_model.joblib` is the full fitted pipeline and `models/final_model.json` holds the threshold and selection details. Load them with `uad_el.anomaly_detection.load_model`.
+
+## Project structure
+
+```text
+src/uad_el/
+├── data_loader.py         paths, manifest (labels from folders/XML), split
+├── preprocessing.py       image loading, resizing, intensity normalisation, image cache
+├── feature_extraction.py  global + zone features, dense SIFT / BoVW, feature cache
+├── anomaly_detection.py   ZoneDeviation transformer, IF / OCSVM pipelines, save/load
+├── evaluation.py          thresholds, metrics, per-class report
+└── visualization.py       image grid, ROC/PR curves, score histogram
+notebooks/                 01–04, the main presentation of the project
+models/                    final_model.joblib, final_model.json
+results/                   figures/, metrics/
+```
+
+## Limitations and future work
+
+* **Detection is limited to large defects.** Finger interruptions (over half of the defective images), thick lines and many cracks are barely separated from healthy cells with these hand-crafted features. Tuning and the alternative descriptors tried did not change this.
+* **Resolution is a confound.** Only 1.5% of healthy training images are 512 px, so most healthy 512 px test cells are flagged, while 512 px defective images are mostly easy cases. On 1024 px test images only, ROC-AUC is ≈0.67.
+* **Evaluation set composition.** The test set is ≈47% defective, far more than in production, so precision and F1 depend on this ratio. ROC-AUC and per-class recall do not. Rare classes have too few images for reliable estimates.
+* **Labels come from folders.** The `good` images have no annotation file and may contain a few unannotated defects. The `meterial` images are unlabelled and excluded; the model flags all of them.
+* **Future work:** full-resolution, busbar-aligned features aimed at finger interruptions; separate handling of image sources and resolutions; pretrained CNN embeddings with a nearest-neighbour detector as a stronger baseline.
+
+## License
+
+MIT, see `LICENSE`.
