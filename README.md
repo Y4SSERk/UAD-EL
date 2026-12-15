@@ -127,21 +127,55 @@ Run in order from the `notebooks/` folder (the `uad_el` package in `src/` must b
 
 \*Measured on a 4-core laptop CPU (i5-8365U, 16 GB RAM). The first run is dominated by reading ~24k XML files and ~15k JPEGs from disk. Results are cached in `data/metadata/`, `data/processed/` (~1 GB) and `data/features/`.
 
-Saved artifacts: `models/final_model.joblib` is the full fitted pipeline and `models/final_model.json` holds the threshold and selection details. Load them with `uad_el.anomaly_detection.load_model`.
+Saved artifacts: `models/final_model.joblib` is the full fitted pipeline and `models/final_model.json` holds the threshold and selection details.
+
+## Using the trained model
+
+The saved model scores any EL cell image, and you don't need the dataset or the notebooks to use it. From the project root:
+
+```bash
+uv run uad-el path/to/cell.jpg                  # one or more images
+uv run uad-el path/to/folder --csv scores.csv   # every .jpg in a folder, saved as CSV
+```
+
+Output: one row per image with its anomaly `score` (higher = more anomalous) and the `prediction` (*Normal* / *Anomalous*, using the threshold from `models/final_model.json`). From Python:
+
+```python
+from uad_el.predict import predict
+predict(["path/to/cell.jpg"])        # pandas DataFrame: path, score, prediction
+```
+
+## Testing
+
+```bash
+uv run pytest
+```
+
+`tests/test_pipeline.py` covers preprocessing, feature extraction, both detectors, thresholds, metrics, model saving/loading, the saved split and the `uad-el` prediction entry point. These tests use synthetic images, so they run without the dataset (~40 s). One more test re-scores the 4,270 test images with the saved model and checks that the result matches `results/metrics/test_metrics.json`. It runs only when the dataset caches exist under `data/` and is skipped otherwise.
+
+To re-run every notebook headless (needs the dataset):
+
+```bash
+uv run jupyter nbconvert --to notebook --execute --inplace notebooks/*.ipynb
+```
 
 ## Project structure
 
 ```text
 src/uad_el/
-├── data_loader.py         paths, manifest (labels from folders/XML), split
-├── preprocessing.py       image loading, resizing, intensity normalisation, image cache
-├── feature_extraction.py  global + zone features, dense SIFT / BoVW, feature cache
-├── anomaly_detection.py   ZoneDeviation transformer, IF / OCSVM pipelines, save/load
-├── evaluation.py          thresholds, metrics, per-class report
-└── visualization.py       image grid, ROC/PR curves, score histogram
-notebooks/                 01–04, the main presentation of the project
-models/                    final_model.joblib, final_model.json
-results/                   figures/, metrics/
+├── data_loader.py         project paths, manifest (labels from folders + VOC XML), train/val/test split
+├── preprocessing.py       grayscale 256 px loading (fast reduced JPEG decode), intensity normalisation, image cache
+├── feature_extraction.py  7 global + 8x8x10 zone features, dense SIFT / BoVW (compared in notebook 03), feature cache
+├── anomaly_detection.py   ZoneDeviation transformer, Isolation Forest / One-Class SVM pipelines, save/load
+├── evaluation.py          threshold rules (Youden, F1, healthy quantile), metrics, per-defect-class report
+├── visualization.py       image grid, ROC/PR curves, score histogram (used by the notebooks)
+└── predict.py             score new images with the saved model; the `uad-el` command
+tests/test_pipeline.py     pytest suite (see Testing)
+notebooks/                 01-04, the main presentation of the project; run in order
+data/metadata/splits.csv   the fixed train/val/test split (versioned; everything else in data/ is not)
+models/                    final_model.joblib (fitted pipeline), final_model.json (threshold + selection details)
+results/                   figures/ and metrics/ written by notebooks 01-04
+pyproject.toml, uv.lock    dependencies (uv); requirements.txt mirrors them for pip
 ```
 
 ## Limitations and future work
@@ -149,6 +183,7 @@ results/                   figures/, metrics/
 * **Detection is limited to large defects.** Finger interruptions (over half of the defective images), thick lines and many cracks are barely separated from healthy cells with these hand-crafted features. Tuning and the alternative descriptors tried did not change this.
 * **Resolution is a confound.** Only 1.5% of healthy training images are 512 px, so most healthy 512 px test cells are flagged, while 512 px defective images are mostly easy cases. On 1024 px test images only, ROC-AUC is ≈0.67.
 * **Evaluation set composition.** The test set is ≈47% defective, far more than in production, so precision and F1 depend on this ratio. ROC-AUC and per-class recall do not. Rare classes have too few images for reliable estimates.
+* **Decoding differs by source.** Healthy images have no annotation, so their size was unknown when loading and they were decoded at full resolution before resizing. Defective images were decoded with JPEG DCT reduction. The two paths give slightly different pixels (score difference up to ~0.004, against a threshold of 0.054), which could act as a small source cue. `uad-el` uses the full-decode path, which is the one the model learned as healthy.
 * **Labels come from folders.** The `good` images have no annotation file and may contain a few unannotated defects. The `meterial` images are unlabelled and excluded; the model flags all of them.
 * **Future work:** full-resolution, busbar-aligned features aimed at finger interruptions; separate handling of image sources and resolutions; pretrained CNN embeddings with a nearest-neighbour detector as a stronger baseline.
 

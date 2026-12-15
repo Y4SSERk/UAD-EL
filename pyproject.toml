@@ -17,11 +17,18 @@ dependencies = [
     "scikit-learn>=1.9.1",
 ]
 
+[project.scripts]
+uad-el = "uad_el.predict:main"
+
 [build-system]
 requires = ["uv_build>=0.12.24,<0.13.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "nbconvert>=7.17.2",
+    "nbconvert>=7.17.2",  # run notebooks headless: jupyter nbconvert --execute
+    "pytest>=8",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
