@@ -23,6 +23,7 @@ RAW_DIR = DATA_DIR / "raw"
 EL2021_DIR = RAW_DIR / "solar_cell_EL_image" / "PVELAD" / "EL2021"
 TEST_ANNOTATION_DIR = RAW_DIR / "test_annotation" / "test_annotation" / "test"
 METADATA_DIR = DATA_DIR / "metadata"
+PROCESSED_DIR = DATA_DIR / "processed"
 FEATURES_DIR = DATA_DIR / "features"
 MODELS_DIR = PROJECT_ROOT / "models"
 FIGURES_DIR = PROJECT_ROOT / "results" / "figures"
@@ -79,10 +80,10 @@ def build_manifest() -> pd.DataFrame:
     return manifest
 
 
-def load_manifest(rebuild: bool = False) -> pd.DataFrame:
+def load_manifest() -> pd.DataFrame:
     """Return the cached manifest, building it on first use (parsing ~24k XML files)."""
     manifest_path = METADATA_DIR / "manifest.csv"
-    if manifest_path.is_file() and not rebuild:
+    if manifest_path.is_file():
         return pd.read_csv(manifest_path, keep_default_na=False, na_values={"label": [""], "width": [""], "height": [""]})
     manifest = build_manifest()
     METADATA_DIR.mkdir(parents=True, exist_ok=True)

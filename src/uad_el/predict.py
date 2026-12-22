@@ -1,41 +1,25 @@
-"""Score new EL images with the saved model.
-
-Command line (after ``uv sync`` or ``pip install -e .``)::
-
-    uad-el path/to/cell.jpg other/cell.jpg     # one or more images
-    uad-el path/to/folder                      # every .jpg in a folder
-    uad-el path/to/folder --csv scores.csv     # also save the table
-
-Python::
-
-    from uad_el.predict import predict
-    predict(["path/to/cell.jpg"])              # -> DataFrame: path, score, prediction
-
-Images go through the same steps as the training images: reduced grayscale
-JPEG decode resized to 256 px, global + zone features, then the saved
-``Pipeline`` (zone deviation, scaler, One-Class SVM). The threshold is read
-from ``models/final_model.json``.
-"""
+"""Score new EL images with the saved model: ``uad-el IMAGE_OR_FOLDER... [--csv FILE]``."""
 
 import argparse
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
+import joblib
 import numpy as np
 import pandas as pd
 
-from .anomaly_detection import anomaly_scores, load_model
+from .anomaly_detection import anomaly_scores
 from .data_loader import MODELS_DIR
 from .feature_extraction import extract_features
-from .preprocessing import load_image
+from .preprocessing import read_image, resize
 
 
-def predict(paths: list[str | Path], models_dir: Path = MODELS_DIR) -> pd.DataFrame:
-    """Anomaly score and Normal/Anomalous label of each image (higher score = more anomalous)."""
-    model = load_model(models_dir / "final_model.joblib")
-    threshold = json.loads((models_dir / "final_model.json").read_text(encoding="utf-8"))["threshold"]
-    images = np.stack([load_image(path) for path in paths])
-    scores = anomaly_scores(model, extract_features(images))
+def predict(paths: Sequence[str | Path]) -> pd.DataFrame:
+    """Anomaly score (higher = more anomalous) and Normal/Anomalous label of each image."""
+    model = joblib.load(MODELS_DIR / "final_model.joblib")
+    threshold = json.loads((MODELS_DIR / "final_model.json").read_text(encoding="utf-8"))["threshold"]
+    scores = anomaly_scores(model, extract_features(paths, lambda path: resize(read_image(Path(path).resolve()))))
     return pd.DataFrame({
         "path": [str(path) for path in paths],
         "score": scores,
@@ -57,7 +41,3 @@ def main() -> None:
     print(f"\n{(results['prediction'] == 'Anomalous').sum()} of {len(results)} images flagged as anomalous.")
     if args.csv:
         results.to_csv(args.csv, index=False)
-
-
-if __name__ == "__main__":
-    main()

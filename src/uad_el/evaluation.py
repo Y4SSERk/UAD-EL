@@ -30,11 +30,6 @@ def youden_threshold(labels: np.ndarray, scores: np.ndarray) -> float:
     return float(thresholds[np.argmax(tpr - fpr)])
 
 
-def healthy_quantile_threshold(healthy_scores: np.ndarray, target_fpr: float = 0.05) -> float:
-    """Threshold that flags ``target_fpr`` of healthy samples (needs no anomaly labels)."""
-    return float(np.quantile(healthy_scores, 1 - target_fpr))
-
-
 def compute_metrics(labels: np.ndarray, scores: np.ndarray, threshold: float) -> dict:
     """Threshold-free (ROC-AUC, PR-AUC) and thresholded metrics."""
     predictions = (scores >= threshold).astype(int)
@@ -58,16 +53,14 @@ def per_class_report(table: pd.DataFrame, scores: np.ndarray, threshold: float |
     compares the class's images with the healthy images; recall is the share of
     the class's images scored at or above ``threshold``.
     """
-    healthy = scores[table["label"].to_numpy() == 0]
-    classes = sorted({c for value in table["defect_classes"] if value for c in value.split(";")})
+    healthy = (table["label"] == 0).to_numpy()
+    contains = table["defect_classes"].str.get_dummies(sep=";").astype(bool)
     rows = []
-    for defect in classes:
-        mask = table["defect_classes"].str.split(";").apply(lambda names: defect in names).to_numpy()
-        defect_scores = scores[mask]
-        row = {"defect_class": defect, "n_images": int(mask.sum())}
-        row["roc_auc_vs_healthy"] = roc_auc_score(
-            np.r_[np.zeros(len(healthy)), np.ones(len(defect_scores))], np.r_[healthy, defect_scores])
+    for defect in contains.columns:
+        mask = contains[defect].to_numpy()
+        row = {"defect_class": defect, "n_images": int(mask.sum()),
+               "roc_auc_vs_healthy": roc_auc_score(mask[mask | healthy], scores[mask | healthy])}
         if threshold is not None:
-            row["recall"] = float((defect_scores >= threshold).mean())
+            row["recall"] = float((scores[mask] >= threshold).mean())
         rows.append(row)
-    return pd.DataFrame(rows).sort_values("n_images", ascending=False).reset_index(drop=True)
+    return pd.DataFrame(rows).sort_values("n_images", ascending=False, ignore_index=True)

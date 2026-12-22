@@ -1,9 +1,0 @@
-# Runtime dependencies (mirrors pyproject.toml). CPU only, no deep learning framework.
-numpy>=2.5.5
-opencv-python>=5.1.0.95
-scikit-learn>=1.9.1
-joblib>=1.6.0
-pandas>=3.1.2
-matplotlib>=3.11.2
-# Jupyter kernel for the notebooks
-ipykernel>=7.4.0

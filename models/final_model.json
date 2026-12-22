@@ -2,17 +2,17 @@
   "detector": "One-Class SVM",
   "representation": "zone_deviation",
   "params": {
-    "nu": 0.1,
+    "nu": 0.01,
     "gamma": 0.3
   },
-  "threshold": 0.5514792590114179,
+  "threshold": 0.06188905371451259,
   "threshold_rule": "maximise Youden's J (TPR - FPR) on the validation set",
   "alternative_thresholds": {
-    "F1-optimal": -0.6480593706472223,
-    "5% healthy FPR": 0.533841212634317
+    "F1-optimal": -0.06444956845271733,
+    "5% healthy FPR": 0.05384250791459302
   },
   "score_convention": "higher = more anomalous",
   "trained_on": "healthy training images only (splits.csv, split == 'train')",
-  "validation_roc_auc": 0.7057151034786437,
-  "validation_pr_auc": 0.7541138529689924
+  "validation_roc_auc": 0.7056193306913254,
+  "validation_pr_auc": 0.7539461095831432
 }

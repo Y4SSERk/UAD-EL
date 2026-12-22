@@ -7,20 +7,18 @@ Most tests use small synthetic images and need no dataset. Tests marked
 import json
 
 import cv2
+import joblib
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.cluster import MiniBatchKMeans
 
-from uad_el.anomaly_detection import (ZoneDeviation, anomaly_scores, build_isolation_forest,
-                                      build_one_class_svm, load_model, save_model)
-from uad_el.data_loader import DATA_DIR, METADATA_DIR, METRICS_DIR, MODELS_DIR, load_splits
-from uad_el.evaluation import (compute_metrics, f1_optimal_threshold, healthy_quantile_threshold,
-                               per_class_report, youden_threshold)
-from uad_el.feature_extraction import GRID, N_GLOBAL, N_ZONE, extract_features
+from uad_el.anomaly_detection import ZoneDeviation, anomaly_scores, build_isolation_forest, build_one_class_svm
+from uad_el.data_loader import FEATURES_DIR, METRICS_DIR, MODELS_DIR, load_splits
+from uad_el.evaluation import compute_metrics, f1_optimal_threshold, per_class_report, youden_threshold
+from uad_el.feature_extraction import GRID, N_GLOBAL, N_ZONE, bovw_histograms, dense_sift_descriptors, extract_features
 from uad_el.predict import predict
-from uad_el.preprocessing import IMAGE_SIZE, jpeg_side, load_image, median_filter, normalize_intensity
-
-N_FEATURES = N_GLOBAL + GRID * GRID * N_ZONE
+from uad_el.preprocessing import IMAGE_SIZE, measure_shift, median_filter, normalize_intensity, read_image, resize
 
 
 def healthy_cells(n: int, seed: int = 0) -> np.ndarray:
@@ -46,26 +44,21 @@ def test_normalize_intensity_removes_global_brightness():
 
 
 @pytest.mark.parametrize("side", [1024, 512, 300])
-def test_load_image_returns_fixed_size_grayscale(tmp_path, side):
+def test_images_become_fixed_size_grayscale(tmp_path, side):
     path = tmp_path / "cell.jpg"
     cv2.imwrite(str(path), cv2.resize(healthy_cells(1)[0], (side, side)))
-    for image in (load_image(path), load_image(path, original_size=side)):
-        assert image.shape == (IMAGE_SIZE, IMAGE_SIZE) and image.dtype == np.uint8
+    image = resize(read_image(path))
+    assert image.shape == (IMAGE_SIZE, IMAGE_SIZE) and image.dtype == np.uint8
 
 
-@pytest.mark.parametrize("side", [1024, 512, 300])
-def test_decoding_does_not_depend_on_known_size(tmp_path, side):
-    """Healthy images (size unknown) and defective ones (size from XML) must get identical pixels."""
-    path = tmp_path / "cell.jpg"
-    cv2.imwrite(str(path), cv2.resize(healthy_cells(1)[0], (side, side)))
-    assert jpeg_side(path) == side
-    assert np.array_equal(load_image(path), load_image(path, original_size=side))
-    assert np.array_equal(load_image(path), load_image(path, original_size=float("nan")))
-
-
-def test_load_image_rejects_missing_file(tmp_path):
+def test_read_image_rejects_missing_file(tmp_path):
     with pytest.raises(ValueError):
-        load_image(tmp_path / "missing.jpg")
+        read_image(tmp_path / "missing.jpg")
+
+
+def test_measure_shift_finds_known_shift():
+    image = cv2.GaussianBlur(healthy_cells(1)[0], (9, 9), 0).astype(np.float32)
+    assert np.allclose(measure_shift(np.roll(image, (3, -2), axis=(0, 1)), image), (-2, 3), atol=0.1)
 
 
 def test_median_filter_removes_isolated_noise():
@@ -79,7 +72,7 @@ def test_median_filter_removes_isolated_noise():
 
 def test_feature_matrix_shape_and_values():
     features = extract_features(healthy_cells(5))
-    assert features.shape == (5, N_FEATURES) and np.isfinite(features).all()
+    assert features.shape == (5, N_GLOBAL + GRID * GRID * N_ZONE) and np.isfinite(features).all()
 
 
 def test_zone_deviation_output_size():
@@ -96,12 +89,11 @@ def test_detectors_score_defects_higher(builder):
     assert anomaly_scores(model, defect_test).min() > anomaly_scores(model, healthy_test).max()
 
 
-def test_save_and_load_model(tmp_path):
-    features = extract_features(healthy_cells(50))
-    model = build_one_class_svm().fit(features)
-    save_model(model, tmp_path / "m" / "model.joblib")
-    assert np.allclose(anomaly_scores(load_model(tmp_path / "m" / "model.joblib"), features),
-                       anomaly_scores(model, features))
+def test_sift_histograms_are_normalised():
+    descriptors = [dense_sift_descriptors(image) for image in healthy_cells(3)]
+    vocabulary = MiniBatchKMeans(n_clusters=8, n_init=1, random_state=0).fit(np.concatenate(descriptors))
+    histograms = bovw_histograms(descriptors, vocabulary)
+    assert histograms.shape == (3, 8) and np.allclose((histograms ** 2).sum(axis=1), 1)
 
 
 # --- evaluation -------------------------------------------------------------
@@ -112,7 +104,6 @@ def test_thresholds_and_metrics_on_separable_scores():
     for threshold in (youden_threshold(labels, scores), f1_optimal_threshold(labels, scores)):
         metrics = compute_metrics(labels, scores, threshold)
         assert metrics["f1"] == 1 and metrics["fp"] == 0 and metrics["fn"] == 0
-    assert np.isclose(healthy_quantile_threshold(scores[:50], 0.1), np.quantile(scores[:50], 0.9))
 
 
 def test_per_class_report():
@@ -138,13 +129,13 @@ def test_predict_on_synthetic_images(tmp_path):
     assert set(results["prediction"]) <= {"Normal", "Anomalous"}
 
 
-@pytest.mark.skipif(not (DATA_DIR / "features" / "splits_features.npy").is_file(), reason="needs dataset")
+@pytest.mark.skipif(not (FEATURES_DIR / "splits_features.npy").is_file(), reason="needs dataset")
 def test_saved_model_reproduces_reported_test_metrics():
-    splits = pd.read_csv(METADATA_DIR / "splits.csv", usecols=["split", "label"])
-    features = np.load(DATA_DIR / "features" / "splits_features.npy", mmap_mode="r")
+    splits = load_splits()
+    features = np.load(FEATURES_DIR / "splits_features.npy", mmap_mode="r")
     test = (splits["split"] == "test").to_numpy()
     config = json.loads((MODELS_DIR / "final_model.json").read_text(encoding="utf-8"))
-    scores = anomaly_scores(load_model(MODELS_DIR / "final_model.joblib"), features[test])
+    scores = anomaly_scores(joblib.load(MODELS_DIR / "final_model.joblib"), features[test])
     metrics = compute_metrics(splits.loc[test, "label"].to_numpy().astype(int), scores, config["threshold"])
     reported = json.loads((METRICS_DIR / "test_metrics.json").read_text(encoding="utf-8"))
     assert np.isclose(metrics["roc_auc"], reported["roc_auc"]) and metrics["tp"] == reported["tp"]

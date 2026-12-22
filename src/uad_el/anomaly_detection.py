@@ -8,9 +8,6 @@ on the healthy training images only and saved together with the detector.
 Score convention used everywhere: **higher score = more anomalous**.
 """
 
-from pathlib import Path
-
-import joblib
 import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.decomposition import PCA
@@ -90,16 +87,3 @@ def build_one_class_svm(representation: str = "zone_deviation", nu: float = 0.05
 def anomaly_scores(model: Pipeline, features: np.ndarray) -> np.ndarray:
     """Anomaly score of each sample (higher = more anomalous)."""
     return -model.decision_function(features)
-
-
-def save_model(model: Pipeline, path: Path) -> None:
-    """Pickle a fitted pipeline with joblib, creating the parent folder."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(model, path)
-
-
-def load_model(path: Path) -> Pipeline:
-    """Load a pipeline saved by ``save_model``."""
-    if not path.is_file():
-        raise FileNotFoundError(f"No saved model at {path}. Run notebook 03 first.")
-    return joblib.load(path)

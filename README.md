@@ -45,7 +45,7 @@ Healthy images are split 60/20/20 with a fixed seed; validation and test receive
 
 ```text
 JPEG ──> grayscale 256×256 ──> 7 global intensity stats (raw image)          ┐
-         (reduced JPEG decode)  10 stats × 8×8 zones (normalised image)      ┘ 647 features (cached)
+                                10 stats × 8×8 zones (normalised image)      ┘ 647 features (cached)
                                         │
              fitted on healthy training images only
                                         ▼
@@ -55,7 +55,7 @@ JPEG ──> grayscale 256×256 ──> 7 global intensity stats (raw image)    
         StandardScaler ──> One-Class SVM (RBF) ──> anomaly score ──> threshold ──> Normal / Anomalous
 ```
 
-1. **Preprocessing.** Decode as grayscale at 256 px (JPEG DCT scaling plus area resize). The original size is read from the JPEG header, so healthy and defective images, and new images given to `uad-el`, all go through exactly the same decode. Normalise each image by its 90th-percentile intensity for the zone features, because healthy cell brightness varies with acquisition. No histogram equalisation, which would alter the local contrast of dark regions. Two standard steps were tested and left out: *spatial alignment* is unnecessary because the cells are already aligned (shift below 0.6 px and rotation of at most about 0.25° on 1,000 healthy images, notebook 02), and a *3 × 3 median filter* did not help (validation ROC-AUC 0.706 without, 0.699 with; notebook 03).
+1. **Preprocessing.** Decode as grayscale and resize to 256 px by area averaging, identically for every image. Normalise each image by its 90th-percentile intensity for the zone features, because healthy cell brightness varies with acquisition. No histogram equalisation, which would alter the local contrast of dark regions. Two standard steps were tested and left out: *spatial alignment* is unnecessary because the cells are already aligned (shift below 0.6 px and rotation of at most about 0.25° on 1,000 healthy images, notebook 02), and a *3 × 3 median filter* did not help (validation ROC-AUC 0.706 without, 0.699 with; notebook 03).
 2. **Features.** *Global:* mean, std and percentiles of raw intensity, which catch globally dark cells. *Zonal:* per 32 × 32 px zone, the mean, std and median brightness, dark-pixel fraction, morphological black-hat (thin dark structures), darkest-column and darkest-row dips, and gradients.
 3. **Zone deviation.** Each zone is compared with healthy zones at the same position, and only the largest deviations are kept. A single defective zone then dominates the descriptor instead of being averaged out.
 4. **Detection.** Isolation Forest and One-Class SVM are trained on healthy images only. Scores follow one convention everywhere: higher means more anomalous.
@@ -65,33 +65,33 @@ JPEG ──> grayscale 256×256 ──> 7 global intensity stats (raw image)    
 
 | Representation | Isolation Forest ROC-AUC / PR-AUC | One-Class SVM ROC-AUC / PR-AUC |
 |---|---|---|
-| 7 global statistics | 0.680 / 0.721 | 0.688 / 0.738 |
-| global + 640 zone stats, PCA 95% | 0.684 / 0.736 | 0.683 / 0.735 |
-| **global + zone deviation (27)** | 0.688 / 0.732 | **0.702 / 0.747** |
-| dense SIFT Bag of Visual Words* | 0.673 / 0.680 | 0.673 / 0.680 |
+| 7 global statistics | 0.678 / 0.721 | 0.686 / 0.736 |
+| global + 640 zone stats, PCA 95% | 0.683 / 0.734 | 0.683 / 0.735 |
+| **global + zone deviation (27)** | 0.687 / 0.732 | **0.702 / 0.747** |
+| dense SIFT Bag of Visual Words* | 0.649 / 0.667 | 0.649 / 0.662 |
 
-\*SIFT-BoVW was evaluated on a 2,000-train / 1,000-validation subset, where zone deviation scored 0.675 (IF) / 0.678 (OCSVM). The ROC-AUC gap to SIFT is too small to be conclusive; zone deviation was kept for its higher PR-AUC (0.706 / 0.714 on the same subset), lower cost (SIFT is roughly 5–7× slower) and compactness. LBP texture and whole-image black-hat features were tried during development and did not improve results.
+\*SIFT-BoVW was evaluated on a 2,000-train / 1,000-validation subset, where zone deviation scored 0.673 / 0.705 (IF) and 0.678 / 0.714 (OCSVM). SIFT's ROC-AUC varies with the learned vocabulary (0.65–0.67 between runs with slightly different JPEG decoding), but it never beat zone deviation and is roughly 5–7× slower. LBP texture and whole-image black-hat features were tried during development and did not improve results.
 
-After a small hyperparameter search, the **One-Class SVM (`nu = 0.1`, `gamma = 0.3`)** was selected, with validation ROC-AUC 0.706 vs 0.692 for the best Isolation Forest. Larger `gamma` values scored up to 0.717 but turned 81–100% of training images into support vectors, which means the model memorises the training set. Configurations with more than 50% support vectors were therefore excluded. `nu` has almost no effect (the three values differ by < 0.0001 ROC-AUC).
+After a small hyperparameter search, the **One-Class SVM (`nu = 0.01`, `gamma = 0.3`)** was selected, with validation ROC-AUC 0.706 vs 0.692 for the best Isolation Forest. Larger `gamma` values scored up to 0.717 but turned 82–100% of training images into support vectors, which means the model memorises the training set. Configurations with more than 50% support vectors were therefore excluded. `nu` has almost no effect (the three values differ by < 0.0001 ROC-AUC).
 
-## Results (test set, never used before notebook 04)
+## Results (test set, not used for any modelling decision)
 
 | ROC-AUC | PR-AUC | Precision | Recall | F1 | False positive rate |
 |---:|---:|---:|---:|---:|---:|
-| 0.701 | 0.754 | 0.891 | 0.410 | 0.561 | 0.044 |
+| 0.701 | 0.753 | 0.905 | 0.399 | 0.553 | 0.037 |
 
-Confusion matrix: TP 819, FP 100, FN 1,181, TN 2,170 (threshold 0.551). A random scorer would reach ROC-AUC 0.50 and PR-AUC ≈ 0.47.
+Confusion matrix: TP 797, FP 84, FN 1,203, TN 2,186 (threshold 0.062). A random scorer would reach ROC-AUC 0.50 and PR-AUC ≈ 0.47.
 
 | Defect class (test) | Images | ROC-AUC vs healthy | Recall |
 |---|---:|---:|---:|
-| finger | 1,118 | 0.557 | 0.114 |
+| finger | 1,118 | 0.556 | 0.097 |
 | black_core | 420 | 1.000 | 1.000 |
-| crack | 261 | 0.665 | 0.322 |
-| thick_line | 177 | 0.535 | 0.119 |
+| crack | 261 | 0.665 | 0.303 |
+| thick_line | 177 | 0.533 | 0.107 |
 | short_circuit | 131 | 1.000 | 1.000 |
 | horizontal_dislocation | 77 | 1.000 | 1.000 |
 
-**Reading the results.** Large or global defects (black core, short circuit, dislocations) are detected essentially perfectly at a 5% false alarm rate. Finger interruptions and thick lines are thin, low-contrast bars that resemble the normal texture of multicrystalline cells. They are barely separated from healthy cells, and because they make up most of the defective images, they cap the overall score.
+**Reading the results.** Large or global defects (black core, short circuit, dislocations) are detected essentially perfectly at a 4% false alarm rate. Finger interruptions and thick lines are thin, low-contrast bars that resemble the normal texture of multicrystalline cells. They are barely separated from healthy cells, and because they make up most of the defective images, they cap the overall score.
 
 Metrics and figures are written to `results/metrics/` and `results/figures/` when notebooks 03 and 04 run.
 
@@ -108,8 +108,7 @@ or with pip:
 ```bash
 python -m venv .venv
 .venv\Scripts\activate        # Windows; use `source .venv/bin/activate` on Linux/macOS
-pip install -r requirements.txt
-pip install -e .
+pip install -e . ipykernel nbconvert pytest
 ```
 
 Then place the extracted PVEL-AD folders under `data/raw/` as shown above.
@@ -121,8 +120,8 @@ Run in order from the `notebooks/` folder (the `uad_el` package in `src/` must b
 | Notebook | Content | Run time* |
 |---|---|---|
 | `01_dataset_exploration.ipynb` | structure, labels, statistics, split, image cache | ~10 min first run, 1 min after |
-| `02_preprocessing_and_features.ipynb` | preprocessing, feature design, feature cache | ~3 min first run |
-| `03_anomaly_detection.ipynb` | representation and model comparison, tuning, threshold, model saving | ~7 min |
+| `02_preprocessing_and_features.ipynb` | preprocessing, feature design, feature cache | ~1 min |
+| `03_anomaly_detection.ipynb` | representation and model comparison, tuning, threshold, model saving | ~3 min |
 | `04_evaluation_and_results.ipynb` | test metrics, curves, per-class results, error examples | ~1 min |
 
 \*Measured on a 4-core laptop CPU (i5-8365U, 16 GB RAM). The first run is dominated by reading ~24k XML files and ~15k JPEGs from disk. Results are cached in `data/metadata/`, `data/processed/` (~1 GB) and `data/features/`.
@@ -138,7 +137,7 @@ uv run uad-el path/to/cell.jpg                  # one or more images
 uv run uad-el path/to/folder --csv scores.csv   # every .jpg in a folder, saved as CSV
 ```
 
-Output: one row per image with its anomaly `score` (higher = more anomalous) and the `prediction` (*Normal* / *Anomalous*, using the threshold from `models/final_model.json`). From Python:
+Output: one row per image with its anomaly `score` (higher = more anomalous) and the `prediction` (*Normal* / *Anomalous*, using the threshold from `models/final_model.json`). Images are read one by one, so large folders do not fill the memory. From Python:
 
 ```python
 from uad_el.predict import predict
@@ -151,7 +150,7 @@ predict(["path/to/cell.jpg"])        # pandas DataFrame: path, score, prediction
 uv run pytest
 ```
 
-`tests/test_pipeline.py` covers preprocessing, feature extraction, both detectors, thresholds, metrics, model saving/loading, the saved split and the `uad-el` prediction entry point. These tests use synthetic images, so they run without the dataset (~40 s). One more test re-scores the 4,270 test images with the saved model and checks that the result matches `results/metrics/test_metrics.json`. It runs only when the dataset caches exist under `data/` and is skipped otherwise.
+The tests use synthetic images, so they run without the dataset. One extra test, skipped when the caches under `data/` are missing, checks that the saved model reproduces `results/metrics/test_metrics.json`.
 
 To re-run every notebook headless (needs the dataset):
 
@@ -164,10 +163,10 @@ uv run jupyter nbconvert --to notebook --execute --inplace notebooks/*.ipynb
 ```text
 src/uad_el/
 ├── data_loader.py         project paths, manifest (labels from folders + VOC XML), train/val/test split
-├── preprocessing.py       grayscale 256 px loading (fast reduced JPEG decode), intensity normalisation, image cache
+├── preprocessing.py       grayscale 256 px loading, intensity normalisation, median filter, shift measurement, image cache
 ├── feature_extraction.py  7 global + 8x8x10 zone features, dense SIFT / BoVW (compared in notebook 03), feature cache
-├── anomaly_detection.py   ZoneDeviation transformer, Isolation Forest / One-Class SVM pipelines, save/load
-├── evaluation.py          threshold rules (Youden, F1, healthy quantile), metrics, per-defect-class report
+├── anomaly_detection.py   ZoneDeviation transformer, Isolation Forest / One-Class SVM pipelines
+├── evaluation.py          threshold rules (Youden, F1), metrics, per-defect-class report
 ├── visualization.py       image grid, ROC/PR curves, score histogram (used by the notebooks)
 └── predict.py             score new images with the saved model; the `uad-el` command
 tests/test_pipeline.py     pytest suite (see Testing)
@@ -175,7 +174,7 @@ notebooks/                 01-04, the main presentation of the project; run in o
 data/metadata/splits.csv   the fixed train/val/test split (versioned; everything else in data/ is not)
 models/                    final_model.joblib (fitted pipeline), final_model.json (threshold + selection details)
 results/                   figures/ and metrics/ written by notebooks 01-04
-pyproject.toml, uv.lock    dependencies (uv); requirements.txt mirrors them for pip
+pyproject.toml, uv.lock    dependencies and locked versions
 ```
 
 ## Limitations and future work
