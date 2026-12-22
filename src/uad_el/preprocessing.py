@@ -141,3 +141,8 @@ def normalize_intensity(image: np.ndarray) -> np.ndarray:
     """
     reference = max(float(np.percentile(image, 90)), 10.0)
     return image.astype(np.float32) / reference
+
+
+def median_filter(image: np.ndarray, kernel_size: int = 3) -> np.ndarray:
+    """Median noise filter. Evaluated in notebook 03; not part of the final pipeline."""
+    return cv2.medianBlur(image, kernel_size)

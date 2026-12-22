@@ -18,7 +18,7 @@ from uad_el.evaluation import (compute_metrics, f1_optimal_threshold, healthy_qu
                                per_class_report, youden_threshold)
 from uad_el.feature_extraction import GRID, N_GLOBAL, N_ZONE, extract_features
 from uad_el.predict import predict
-from uad_el.preprocessing import IMAGE_SIZE, jpeg_side, load_image, normalize_intensity
+from uad_el.preprocessing import IMAGE_SIZE, jpeg_side, load_image, median_filter, normalize_intensity
 
 N_FEATURES = N_GLOBAL + GRID * GRID * N_ZONE
 
@@ -66,6 +66,13 @@ def test_decoding_does_not_depend_on_known_size(tmp_path, side):
 def test_load_image_rejects_missing_file(tmp_path):
     with pytest.raises(ValueError):
         load_image(tmp_path / "missing.jpg")
+
+
+def test_median_filter_removes_isolated_noise():
+    image = np.full((IMAGE_SIZE, IMAGE_SIZE), 150, dtype=np.uint8)
+    noisy = image.copy()
+    noisy[10:-10:20, 10:-10:20] = 0
+    assert np.array_equal(median_filter(noisy), image)
 
 
 # --- features and models ----------------------------------------------------
