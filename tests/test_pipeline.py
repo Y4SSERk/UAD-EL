@@ -18,7 +18,7 @@ from uad_el.evaluation import (compute_metrics, f1_optimal_threshold, healthy_qu
                                per_class_report, youden_threshold)
 from uad_el.feature_extraction import GRID, N_GLOBAL, N_ZONE, extract_features
 from uad_el.predict import predict
-from uad_el.preprocessing import IMAGE_SIZE, load_image, normalize_intensity
+from uad_el.preprocessing import IMAGE_SIZE, jpeg_side, load_image, normalize_intensity
 
 N_FEATURES = N_GLOBAL + GRID * GRID * N_ZONE
 
@@ -51,6 +51,16 @@ def test_load_image_returns_fixed_size_grayscale(tmp_path, side):
     cv2.imwrite(str(path), cv2.resize(healthy_cells(1)[0], (side, side)))
     for image in (load_image(path), load_image(path, original_size=side)):
         assert image.shape == (IMAGE_SIZE, IMAGE_SIZE) and image.dtype == np.uint8
+
+
+@pytest.mark.parametrize("side", [1024, 512, 300])
+def test_decoding_does_not_depend_on_known_size(tmp_path, side):
+    """Healthy images (size unknown) and defective ones (size from XML) must get identical pixels."""
+    path = tmp_path / "cell.jpg"
+    cv2.imwrite(str(path), cv2.resize(healthy_cells(1)[0], (side, side)))
+    assert jpeg_side(path) == side
+    assert np.array_equal(load_image(path), load_image(path, original_size=side))
+    assert np.array_equal(load_image(path), load_image(path, original_size=float("nan")))
 
 
 def test_load_image_rejects_missing_file(tmp_path):

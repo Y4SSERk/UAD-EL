@@ -28,13 +28,49 @@ _REDUCED_FLAGS = {1: cv2.IMREAD_GRAYSCALE, 2: cv2.IMREAD_REDUCED_GRAYSCALE_2,
                   4: cv2.IMREAD_REDUCED_GRAYSCALE_4, 8: cv2.IMREAD_REDUCED_GRAYSCALE_8}
 
 
+# JPEG start-of-frame markers (they hold the image size); C4, C8 and CC are other segments
+_SOF_MARKERS = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+
+
+def jpeg_side(path: str | Path) -> int | None:
+    """Width of a JPEG read from its header, without decoding; ``None`` if not a readable JPEG.
+
+    Used when the original size is not known in advance (healthy images have no
+    annotation file, new images given to ``uad-el``), so that every image goes
+    through the same reduced decode.
+    """
+    with open(path, "rb") as file:
+        data = file.read(1 << 16)
+        if data[:2] != b"\xff\xd8":
+            return None
+        i = 2
+        while True:
+            if i + 9 > len(data):
+                more = file.read(1 << 16)
+                if not more:
+                    return None
+                data += more
+                continue
+            if data[i] != 0xFF:
+                return None
+            marker = data[i + 1]
+            if marker == 0xFF:  # fill byte
+                i += 1
+                continue
+            if marker in _SOF_MARKERS:
+                return int.from_bytes(data[i + 7:i + 9], "big")
+            i += 2 + int.from_bytes(data[i + 2:i + 4], "big")
+
+
 def _read_resized(path: str | Path, size: int, original_size: float | None) -> tuple[np.ndarray, int]:
     """Decode, validate and resize one image; also return its original side length."""
     path = Path(path)
     if not path.is_absolute():
         path = PROJECT_ROOT / path
+    if not original_size or np.isnan(original_size):
+        original_size = jpeg_side(path) if path.is_file() else None
     factor = 1
-    if original_size and not np.isnan(original_size):
+    if original_size:
         while factor < 8 and original_size // (factor * 2) >= size:
             factor *= 2
     image = cv2.imread(str(path), _REDUCED_FLAGS[factor])
@@ -51,9 +87,11 @@ def _read_resized(path: str | Path, size: int, original_size: float | None) -> t
 def load_image(path: str | Path, size: int = IMAGE_SIZE, original_size: float | None = None) -> np.ndarray:
     """Load an EL image as a ``size`` x ``size`` uint8 grayscale array.
 
-    ``path`` may be relative to the project root. If the original side length is
-    known, the JPEG is decoded at the largest reduction that stays >= ``size``
-    (much faster than decoding the full image and downscaling).
+    ``path`` may be relative to the project root. The JPEG is decoded at the
+    largest reduction that stays >= ``size`` (much faster than decoding the full
+    image and downscaling). The original side length is taken from
+    ``original_size`` if given, otherwise read from the JPEG header, so the same
+    image always gives the same pixels.
     """
     return _read_resized(path, size, original_size)[0]
 

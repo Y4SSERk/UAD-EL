@@ -55,7 +55,7 @@ JPEG ──> grayscale 256×256 ──> 7 global intensity stats (raw image)    
         StandardScaler ──> One-Class SVM (RBF) ──> anomaly score ──> threshold ──> Normal / Anomalous
 ```
 
-1. **Preprocessing.** Decode as grayscale at 256 px (JPEG DCT scaling plus area resize). Normalise each image by its 90th-percentile intensity for the zone features, because healthy cell brightness varies with acquisition. No blurring, equalisation or cropping: they would hide thin defects or are unnecessary for these pre-cropped cells.
+1. **Preprocessing.** Decode as grayscale at 256 px (JPEG DCT scaling plus area resize). The original size is read from the JPEG header, so healthy and defective images, and new images given to `uad-el`, all go through exactly the same decode. Normalise each image by its 90th-percentile intensity for the zone features, because healthy cell brightness varies with acquisition. No blurring, equalisation or cropping: they would hide thin defects or are unnecessary for these pre-cropped cells.
 2. **Features.** *Global:* mean, std and percentiles of raw intensity, which catch globally dark cells. *Zonal:* per 32 × 32 px zone, the mean, std and median brightness, dark-pixel fraction, morphological black-hat (thin dark structures), darkest-column and darkest-row dips, and gradients.
 3. **Zone deviation.** Each zone is compared with healthy zones at the same position, and only the largest deviations are kept. A single defective zone then dominates the descriptor instead of being averaged out.
 4. **Detection.** Isolation Forest and One-Class SVM are trained on healthy images only. Scores follow one convention everywhere: higher means more anomalous.
@@ -65,26 +65,26 @@ JPEG ──> grayscale 256×256 ──> 7 global intensity stats (raw image)    
 
 | Representation | Isolation Forest ROC-AUC / PR-AUC | One-Class SVM ROC-AUC / PR-AUC |
 |---|---|---|
-| 7 global statistics | 0.678 / 0.721 | 0.689 / 0.738 |
-| global + 640 zone stats, PCA 95% | 0.683 / 0.733 | 0.683 / 0.735 |
+| 7 global statistics | 0.680 / 0.721 | 0.688 / 0.738 |
+| global + 640 zone stats, PCA 95% | 0.684 / 0.736 | 0.683 / 0.735 |
 | **global + zone deviation (27)** | 0.688 / 0.732 | **0.702 / 0.747** |
-| dense SIFT Bag of Visual Words* | 0.650 / 0.668 | 0.649 / 0.663 |
+| dense SIFT Bag of Visual Words* | 0.673 / 0.680 | 0.673 / 0.680 |
 
-\*SIFT-BoVW was evaluated on a 2,000-train / 1,000-validation subset, where zone deviation scored 0.673 (IF) / 0.678 (OCSVM). SIFT is also ~8× slower. LBP texture and whole-image black-hat features were tried during development and did not improve results.
+\*SIFT-BoVW was evaluated on a 2,000-train / 1,000-validation subset, where zone deviation scored 0.675 (IF) / 0.678 (OCSVM). The ROC-AUC gap to SIFT is too small to be conclusive; zone deviation was kept for its higher PR-AUC (0.706 / 0.714 on the same subset), lower cost (SIFT is roughly 5–7× slower) and compactness. LBP texture and whole-image black-hat features were tried during development and did not improve results.
 
-After a small hyperparameter search, the **One-Class SVM (`nu = 0.01`, `gamma = 0.3`)** was selected, with validation ROC-AUC 0.706 vs 0.692 for the best Isolation Forest. Larger `gamma` values scored up to 0.717 but turned 82–100% of training images into support vectors, which means the model memorises the training set. Configurations with more than 50% support vectors were therefore excluded.
+After a small hyperparameter search, the **One-Class SVM (`nu = 0.1`, `gamma = 0.3`)** was selected, with validation ROC-AUC 0.706 vs 0.692 for the best Isolation Forest. Larger `gamma` values scored up to 0.717 but turned 81–100% of training images into support vectors, which means the model memorises the training set. Configurations with more than 50% support vectors were therefore excluded. `nu` has almost no effect (the three values differ by < 0.0001 ROC-AUC).
 
 ## Results (test set, never used before notebook 04)
 
 | ROC-AUC | PR-AUC | Precision | Recall | F1 | False positive rate |
 |---:|---:|---:|---:|---:|---:|
-| 0.701 | 0.754 | 0.884 | 0.410 | 0.560 | 0.048 |
+| 0.701 | 0.754 | 0.891 | 0.410 | 0.561 | 0.044 |
 
-Confusion matrix: TP 820, FP 108, FN 1,180, TN 2,162 (threshold 0.054). A random scorer would reach ROC-AUC 0.50 and PR-AUC ≈ 0.47.
+Confusion matrix: TP 819, FP 100, FN 1,181, TN 2,170 (threshold 0.551). A random scorer would reach ROC-AUC 0.50 and PR-AUC ≈ 0.47.
 
 | Defect class (test) | Images | ROC-AUC vs healthy | Recall |
 |---|---:|---:|---:|
-| finger | 1,118 | 0.557 | 0.115 |
+| finger | 1,118 | 0.557 | 0.114 |
 | black_core | 420 | 1.000 | 1.000 |
 | crack | 261 | 0.665 | 0.322 |
 | thick_line | 177 | 0.535 | 0.119 |
@@ -183,7 +183,6 @@ pyproject.toml, uv.lock    dependencies (uv); requirements.txt mirrors them for 
 * **Detection is limited to large defects.** Finger interruptions (over half of the defective images), thick lines and many cracks are barely separated from healthy cells with these hand-crafted features. Tuning and the alternative descriptors tried did not change this.
 * **Resolution is a confound.** Only 1.5% of healthy training images are 512 px, so most healthy 512 px test cells are flagged, while 512 px defective images are mostly easy cases. On 1024 px test images only, ROC-AUC is ≈0.67.
 * **Evaluation set composition.** The test set is ≈47% defective, far more than in production, so precision and F1 depend on this ratio. ROC-AUC and per-class recall do not. Rare classes have too few images for reliable estimates.
-* **Decoding differs by source.** Healthy images have no annotation, so their size was unknown when loading and they were decoded at full resolution before resizing. Defective images were decoded with JPEG DCT reduction. The two paths give slightly different pixels (score difference up to ~0.004, against a threshold of 0.054), which could act as a small source cue. `uad-el` uses the full-decode path, which is the one the model learned as healthy.
 * **Labels come from folders.** The `good` images have no annotation file and may contain a few unannotated defects. The `meterial` images are unlabelled and excluded; the model flags all of them.
 * **Future work:** full-resolution, busbar-aligned features aimed at finger interruptions; separate handling of image sources and resolutions; pretrained CNN embeddings with a nearest-neighbour detector as a stronger baseline.
 

@@ -11,8 +11,8 @@ Python::
     from uad_el.predict import predict
     predict(["path/to/cell.jpg"])              # -> DataFrame: path, score, prediction
 
-Images go through the same steps as the healthy training images: full
-grayscale decode resized to 256 px, global + zone features, then the saved
+Images go through the same steps as the training images: reduced grayscale
+JPEG decode resized to 256 px, global + zone features, then the saved
 ``Pipeline`` (zone deviation, scaler, One-Class SVM). The threshold is read
 from ``models/final_model.json``.
 """
