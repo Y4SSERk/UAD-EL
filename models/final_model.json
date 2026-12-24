@@ -3,16 +3,17 @@
   "representation": "zone_deviation",
   "params": {
     "nu": 0.01,
-    "gamma": 0.3
+    "gamma": 0.1
   },
-  "threshold": 0.06188905371451259,
+  "strip_alarm_weight": 0.5,
+  "threshold": 1.8778363466262817,
   "threshold_rule": "maximise Youden's J (TPR - FPR) on the validation set",
   "alternative_thresholds": {
-    "F1-optimal": -0.06444956845271733,
-    "5% healthy FPR": 0.05384250791459302
+    "F1-optimal": 1.7284767627716064,
+    "5% healthy FPR": 1.8238501214717668
   },
   "score_convention": "higher = more anomalous",
   "trained_on": "healthy training images only (splits.csv, split == 'train')",
-  "validation_roc_auc": 0.7056193306913254,
-  "validation_pr_auc": 0.7539461095831432
+  "validation_roc_auc": 0.9296034786437692,
+  "validation_pr_auc": 0.9421924187533653
 }

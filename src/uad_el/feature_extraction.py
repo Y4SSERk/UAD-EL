@@ -23,9 +23,9 @@ ZONE_FEATURE_NAMES = [
     "std",
     "median",
     "dark_fraction",    # share of pixels darker than 60% of the cell reference
-    "blackhat_mean",    # thin dark structures (cracks, interrupted fingers)
+    "blackhat_mean",    # thin dark structures of any shape (cracks)
     "blackhat_max",
-    "column_dip",       # darkest column vs zone median: vertical dark bars
+    "strip",            # thin, straight, vertical dark strips (interrupted fingers)
     "row_dip",          # darkest row vs zone median: horizontal dark bars
     "gradient_x",
     "gradient_y",
@@ -34,6 +34,8 @@ N_GLOBAL = len(GLOBAL_FEATURE_NAMES)
 N_ZONE = len(ZONE_FEATURE_NAMES)
 
 _BLACKHAT_KERNEL = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
+_STRIP_WIDTH = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 1))
+_STRIP_LENGTH = cv2.getStructuringElement(cv2.MORPH_RECT, (1, 15))
 
 
 def global_features(image: np.ndarray) -> np.ndarray:
@@ -41,11 +43,18 @@ def global_features(image: np.ndarray) -> np.ndarray:
     return np.array([image.mean(), image.std(), *np.percentile(image, [5, 25, 50, 75, 95])])
 
 
+def strip_filter(image: np.ndarray) -> np.ndarray:
+    """Keep only what is dark, under 5 px wide and at least 15 px tall: the shape of an interrupted finger."""
+    narrow = cv2.morphologyEx(image, cv2.MORPH_BLACKHAT, _STRIP_WIDTH)
+    return cv2.morphologyEx(narrow, cv2.MORPH_OPEN, _STRIP_LENGTH)
+
+
 def zone_features(image: np.ndarray) -> np.ndarray:
     """``(GRID, GRID, N_ZONE)`` statistics of the intensity-normalised image."""
     normalized = normalize_intensity(image)
     as_uint8 = np.clip(normalized * 200, 0, 255).astype(np.uint8)
     blackhat = cv2.morphologyEx(as_uint8, cv2.MORPH_BLACKHAT, _BLACKHAT_KERNEL).astype(np.float32) / 255
+    strip = strip_filter(as_uint8).astype(np.float32) / 255
     gradient_x = np.abs(cv2.Sobel(normalized, cv2.CV_32F, 1, 0))
     gradient_y = np.abs(cv2.Sobel(normalized, cv2.CV_32F, 0, 1))
 
@@ -62,7 +71,7 @@ def zone_features(image: np.ndarray) -> np.ndarray:
         (pixels < 0.6).mean((2, 3)),
         blackhat.mean((2, 3)),
         blackhat.max((2, 3)),
-        median - pixels.mean(2).min(-1),
+        zones(strip).max((2, 3)),
         median - pixels.mean(3).min(-1),
         zones(gradient_x).mean((2, 3)),
         zones(gradient_y).mean((2, 3)),

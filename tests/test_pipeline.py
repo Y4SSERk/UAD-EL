@@ -13,10 +13,12 @@ import pandas as pd
 import pytest
 from sklearn.cluster import MiniBatchKMeans
 
-from uad_el.anomaly_detection import ZoneDeviation, anomaly_scores, build_isolation_forest, build_one_class_svm
+from uad_el.anomaly_detection import (StripAlarm, ZoneDeviation, anomaly_scores, build_isolation_forest,
+                                      build_one_class_svm)
 from uad_el.data_loader import FEATURES_DIR, METRICS_DIR, MODELS_DIR, load_splits
 from uad_el.evaluation import compute_metrics, f1_optimal_threshold, per_class_report, youden_threshold
-from uad_el.feature_extraction import GRID, N_GLOBAL, N_ZONE, bovw_histograms, dense_sift_descriptors, extract_features
+from uad_el.feature_extraction import (GRID, N_GLOBAL, N_ZONE, bovw_histograms, dense_sift_descriptors,
+                                       extract_features, strip_filter)
 from uad_el.predict import predict
 from uad_el.preprocessing import IMAGE_SIZE, measure_shift, median_filter, normalize_intensity, read_image, resize
 
@@ -32,6 +34,13 @@ def with_dark_blob(images: np.ndarray) -> np.ndarray:
     """Add a large dark region (like a black core) to each image."""
     images = images.copy()
     images[:, 64:160, 64:160] //= 5
+    return images
+
+
+def with_strip(images: np.ndarray) -> np.ndarray:
+    """Add one faint 4 x 30 px vertical strip (like an interrupted finger) to each image."""
+    images = images.copy()
+    images[:, 100:130, 120:124] = images[:, 100:130, 120:124] * 0.85
     return images
 
 
@@ -87,6 +96,23 @@ def test_detectors_score_defects_higher(builder):
     defect_test = extract_features(with_dark_blob(healthy_cells(20, seed=2)))
     model = builder().fit(train)
     assert anomaly_scores(model, defect_test).min() > anomaly_scores(model, healthy_test).max()
+
+
+def test_strip_filter_keeps_only_thin_vertical_strips():
+    image = np.full((IMAGE_SIZE, IMAGE_SIZE), 200, dtype=np.uint8)
+    image[20:50, 40:44] = 150                               # strip: kept
+    image[100:104, 40:70] = image[150:190, 100:140] = 150   # horizontal bar and large dark area: removed
+    expected = np.zeros_like(image)
+    expected[20:50, 40:44] = 50
+    assert np.array_equal(strip_filter(image), expected)
+
+
+def test_strip_alarm_finds_strips_and_large_defects():
+    train, healthy = extract_features(healthy_cells(150)), extract_features(healthy_cells(20, seed=1))
+    model = StripAlarm(build_one_class_svm()).fit(train)
+    highest_healthy = anomaly_scores(model, healthy).max()
+    for add_defect in (with_strip, with_dark_blob):
+        assert anomaly_scores(model, extract_features(add_defect(healthy_cells(20, seed=2)))).min() > highest_healthy
 
 
 def test_sift_histograms_are_normalised():
